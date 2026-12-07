@@ -1,0 +1,13 @@
+{% extends 'weather/base.html' %}
+
+{% block content %}
+<div class="auth-container" style="max-width: 400px; margin: 2rem auto;">
+    <h2>Login</h2>
+    <form method="post">
+        {% csrf_token %}
+        {{ form.as_p }}
+        <button type="submit">Login</button>
+    </form>
+    <p>Don't have an account? <a href="{% url 'register' %}">Register here</a></p>
+</div>
+{% endblock %}

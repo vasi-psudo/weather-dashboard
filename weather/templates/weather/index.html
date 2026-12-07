@@ -1,0 +1,334 @@
+{% extends 'weather/base.html' %}
+{% load static %}
+
+{% block extra_head %}
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;400;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <style>
+        #map { height: 400px; margin: 20px 0; border-radius: 1rem; z-index: 1; }
+    </style>
+{% endblock %}
+
+{% block content %}
+    <!-- Search Form + Geolocation Button -->
+    <form method="GET" action="" class="search-form">
+        <input type="text" name="city" placeholder="Enter city name (e.g., London, Paris, Tokyo)" value="{{ city }}" required>
+        <button type="submit">Search</button>
+        <button type="button" id="locateBtn" class="secondary-btn">📍 Use My Location</button>
+    </form>
+    <div id="loadingStatus">
+        <div id="geoloading" style="display: none;">🔄 Getting your location...</div>
+        <div id="weatherloading" style="display: none;">⏳ Fetching weather...</div>
+    </div>
+
+    <!-- Interactive Map -->
+    <div id="map"></div>
+
+    {% if error %}
+        <div class="error">{{ error }}</div>
+    {% endif %}
+
+    <!-- Current Weather Card -->
+    {% if weather %}
+        <div class="current-weather">
+            <div class="weather-main">
+                <img src="https://openweathermap.org/img/wn/{{ weather.icon }}@4x.png" alt="{{ weather.description }}">
+                <div class="temp-info">
+                    <h2>{{ weather.temp }}°C</h2>
+                    <p class="desc">{{ weather.description }}</p>
+                </div>
+            </div>
+            <div class="city-info">
+                <h3>{{ weather.city }}, {{ weather.country }}</h3>
+                <button id="favBtn" class="fav-star">⭐</button>
+                <span id="favStatus"></span>
+                <div class="details">
+                    <span>💨 Feels like {{ weather.feels_like }}°C</span>
+                    <span>💧 Humidity {{ weather.humidity }}%</span>
+                    <span>🌬️ Wind {{ weather.wind_speed }} m/s</span>
+                    <span>📊 Pressure {{ weather.pressure }} hPa</span>
+                </div>
+            </div>
+        </div>
+    {% endif %}
+
+    <!-- 5-Day Forecast + Chart -->
+    {% if forecast %}
+        <div class="forecast">
+            <h3>5‑Day Forecast</h3>
+            <div class="forecast-cards">
+                {% for day in forecast %}
+                    <div class="card">
+                        <div class="day">{{ day.date }}</div>
+                        <img src="https://openweathermap.org/img/wn/{{ day.icon }}@2x.png" alt="{{ day.description }}">
+                        <div class="temp-range">{{ day.max_temp }}° / {{ day.min_temp }}°</div>
+                        <div class="desc">{{ day.description }}</div>
+                    </div>
+                {% endfor %}
+            </div>
+            <canvas id="tempChart" width="400" height="200" style="max-width:100%; margin-top: 1.5rem;"></canvas>
+        </div>
+    {% elif city and not error and not weather %}
+        <div class="info">No weather data found. Please try a different city name.</div>
+    {% endif %}
+
+    <!-- Favourites section - always visible when logged in -->
+    {% if user.is_authenticated %}
+    <div id="favourites-section" style="margin-top: 2rem;">
+        <h3>⭐ Your Favourite Cities</h3>
+        <ul id="favourites-list"></ul>
+    </div>
+    {% endif %}
+
+    <footer>
+        Powered by OpenWeather API
+    </footer>
+
+    {{ favorite_cities|json_script:"favorite-cities-list" }}
+
+    <!-- All JavaScript -->
+    <script>
+        // ---------- GEOLOCATION ----------
+        const locateBtn = document.getElementById('locateBtn');
+        if (locateBtn) {
+            locateBtn.addEventListener('click', function() {
+                if (!navigator.geolocation) {
+                    alert('Geolocation is not supported by your browser.');
+                    return;
+                }
+                const geoDiv = document.getElementById('geoloading');
+                const weatherDiv = document.getElementById('weatherloading');
+                if (geoDiv) geoDiv.style.display = 'inline-block';
+                navigator.geolocation.getCurrentPosition(
+                    function(position) {
+                        const lat = position.coords.latitude;
+                        const lon = position.coords.longitude;
+                        if (geoDiv) geoDiv.style.display = 'none';
+                        if (weatherDiv) weatherDiv.style.display = 'inline-block';
+                        fetch(`/weather-by-coords/?lat=${lat}&lon=${lon}`)
+                            .then(response => response.json())
+                            .then(data => {
+                                if (data.city) {
+                                    window.location.href = `/?city=${encodeURIComponent(data.city)}`;
+                                } else {
+                                    alert('Could not determine city from your location.');
+                                    if (weatherDiv) weatherDiv.style.display = 'none';
+                                }
+                            })
+                            .catch(error => {
+                                console.error('Geolocation fetch error:', error);
+                                alert('Failed to fetch weather for your location.');
+                                if (weatherDiv) weatherDiv.style.display = 'none';
+                            });
+                    },
+                    function(error) {
+                        if (geoDiv) geoDiv.style.display = 'none';
+                        let msg = 'Geolocation error.';
+                        if (error.code === 1) msg = 'You denied location permission.';
+                        else if (error.code === 2) msg = 'Location unavailable.';
+                        else if (error.code === 3) msg = 'Request timeout.';
+                        alert(msg);
+                    }
+                );
+            });
+        }
+
+        // ---------- INTERACTIVE MAP (Leaflet) ----------
+        document.addEventListener('DOMContentLoaded', function() {
+            var map = L.map('map').setView([20.5937, 78.9629], 5);
+            L.tileLayer('https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png', {
+                attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OSM</a> &copy; CartoDB',
+                subdomains: 'abcd',
+                maxZoom: 19
+            }).addTo(map);
+
+            map.on('click', function(e) {
+                var lat = e.latlng.lat;
+                var lon = e.latlng.lng;
+                const loadingDiv = document.getElementById('weatherloading');
+                if (loadingDiv) loadingDiv.style.display = 'inline-block';
+                fetch(`/weather-from-coords/?lat=${lat}&lon=${lon}`)
+                    .then(response => response.json())
+                    .then(data => {
+                        if (data.error) {
+                            alert(data.error);
+                        } else {
+                            if (data.city && data.city !== "Unknown Location") {
+                                window.location.href = `/?city=${encodeURIComponent(data.city)}`;
+                            } else {
+                                alert('Could not determine city name from this location. Click again or search by city.');
+                            }
+                        }
+                        if (loadingDiv) loadingDiv.style.display = 'none';
+                    })
+                    .catch(err => {
+                        console.error('Map click fetch error:', err);
+                        alert('Failed to fetch weather data for this location.');
+                        if (loadingDiv) loadingDiv.style.display = 'none';
+                    });
+            });
+        });
+
+        // ---------- DARK MODE & LOGOUT are handled in base.html ----------
+
+        // ---------- FAVOURITES ----------
+        // Helper to get CSRF token
+        function getCookie(name) {
+            let cookieValue = null;
+            if (document.cookie && document.cookie !== '') {
+                const cookies = document.cookie.split(';');
+                for (let i = 0; i < cookies.length; i++) {
+                    const cookie = cookies[i].trim();
+                    if (cookie.substring(0, name.length + 1) === (name + '=')) {
+                        cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
+                        break;
+                    }
+                }
+            }
+            return cookieValue;
+        }
+
+        const favBtn = document.getElementById('favBtn');
+        const favStatus = document.getElementById('favStatus');
+        let currentCity = "{{ weather.city|default:'' }}";
+                let favoriteCities = [];
+        const favCitiesScript = document.getElementById('favorite-cities-list');
+        if (favCitiesScript) {
+            try {
+                favoriteCities = JSON.parse(favCitiesScript.textContent);
+            } catch(e) {
+                console.error('Failed to parse favorite cities:', e);
+            }
+        }
+
+        function loadFavourites() {
+            fetch('/list-favorites/')
+                .then(response => response.json())
+                .then(data => {
+                    const list = document.getElementById('favourites-list');
+                    if (!list) return;
+                    list.innerHTML = '';
+                    if (data.favorites && data.favorites.length > 0) {
+                        data.favorites.forEach(city => {
+                            const li = document.createElement('li');
+                            li.innerHTML = `<a href="/?city=${encodeURIComponent(city)}">${city}</a> <button class="remove-fav" data-city="${city}">❌</button>`;
+                            list.appendChild(li);
+                        });
+                        // attach remove events
+                        document.querySelectorAll('.remove-fav').forEach(btn => {
+                            btn.addEventListener('click', (e) => {
+                                const city = btn.dataset.city;
+                                fetch('/remove-favorite/', {
+                                    method: 'POST',
+                                    headers: {'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken')},
+                                    body: JSON.stringify({city: city})
+                                }).then(() => loadFavourites());
+                            });
+                        });
+                    } else {
+                        list.innerHTML = '<li>No favourites yet. Click the star to add a city.</li>';
+                    }
+                })
+                .catch(err => console.error('Error loading favourites:', err));
+        }
+
+        if (favBtn && currentCity) {
+            if (favoriteCities.includes(currentCity)) {
+                favBtn.textContent = '★';
+                favStatus.textContent = ' In favourites';
+            } else {
+                favBtn.textContent = '☆';
+                favStatus.textContent = '';
+            }
+            favBtn.addEventListener('click', () => {
+                const isFav = favBtn.textContent === '★';
+                const url = isFav ? '/remove-favorite/' : '/add-favorite/';
+                fetch(url, {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json', 'X-CSRFToken': getCookie('csrftoken')},
+                    body: JSON.stringify({city: currentCity})
+                })
+                .then(response => response.json())
+                .then(() => {
+                    if (isFav) {
+                        favBtn.textContent = '☆';
+                        favStatus.textContent = '';
+                    } else {
+                        favBtn.textContent = '★';
+                        favStatus.textContent = ' In favourites';
+                    }
+                    loadFavourites();
+                })
+                .catch(err => console.error('Error toggling favourite:', err));
+            });
+        }
+
+        // Initial load of favourites list
+        if (document.getElementById('favourites-list')) {
+            loadFavourites();
+        }
+    </script>
+
+    {% if forecast_dates %}
+        {{ forecast_dates|json_script:"forecast-dates" }}
+        {{ max_temps|json_script:"max-temps" }}
+        {{ min_temps|json_script:"min-temps" }}
+        <script>
+            (function() {
+                const forecastDates = JSON.parse(document.getElementById('forecast-dates').textContent);
+                const maxTemps = JSON.parse(document.getElementById('max-temps').textContent);
+                const minTemps = JSON.parse(document.getElementById('min-temps').textContent);
+                const canvas = document.getElementById('tempChart');
+                if (!canvas) return;
+                const ctx = canvas.getContext('2d');
+                new Chart(ctx, {
+                    type: 'line',
+                    data: {
+                        labels: forecastDates,
+                        datasets: [
+                            {
+                                label: 'Max Temperature (°C)',
+                                data: maxTemps,
+                                borderColor: '#ff6b6b',
+                                backgroundColor: 'rgba(255, 107, 107, 0.1)',
+                                borderWidth: 2,
+                                fill: true,
+                                tension: 0.3,
+                                pointBackgroundColor: '#ff6b6b',
+                                pointRadius: 4,
+                            },
+                            {
+                                label: 'Min Temperature (°C)',
+                                data: minTemps,
+                                borderColor: '#4d9de0',
+                                backgroundColor: 'rgba(77, 157, 224, 0.1)',
+                                borderWidth: 2,
+                                fill: true,
+                                tension: 0.3,
+                                pointBackgroundColor: '#4d9de0',
+                                pointRadius: 4,
+                            }
+                        ]
+                    },
+                    options: {
+                        responsive: true,
+                        maintainAspectRatio: true,
+                        plugins: {
+                            legend: { position: 'top' },
+                            tooltip: { mode: 'index', intersect: false }
+                        },
+                        scales: {
+                            y: { 
+                                title: { display: true, text: 'Temperature (°C)' },
+                                grid: { color: 'rgba(255,255,255,0.2)' }
+                            },
+                            x: { title: { display: true, text: 'Date' } }
+                        }
+                    }
+                });
+            })();
+        </script>
+    {% endif %}
+{% endblock %}

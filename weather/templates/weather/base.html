@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Weather Dashboard</title>
+    {% load static %}
+    <link rel="stylesheet" href="{% static 'weather/style.css' %}">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:opsz,wght@14..32,300;400;600;700&display=swap" rel="stylesheet">
+    {% block extra_head %}{% endblock %}
+</head>
+<body>
+    <form style="display: none;">
+    {% csrf_token %}
+</form>
+    <div class="container">
+        <div style="position: relative; margin-bottom: 1rem;">
+            <button id="darkModeToggle" class="theme-btn" style="position: absolute; top: 0; right: 0;">🌙 Dark Mode</button>
+              {% if user.is_authenticated %}
+            <div style="margin-top: 8px;">
+                <form action="{% url 'logout' %}" method="post" style="display: inline;">
+    {% csrf_token %}
+    <button type="submit" class="logout-btn">Logout</button>
+</form>
+            </div>
+        {% endif %}
+            <h1 style="text-align: center; margin: 0;">🌤️ Weather Dashboard</h1>
+        </div>
+        {% block content %}
+        {% endblock %}
+    </div>
+
+    <script>
+        // Dark mode toggle logic (works on all pages)
+        const toggleButton = document.getElementById('darkModeToggle');
+        if (toggleButton) {
+            const currentTheme = localStorage.getItem('theme') || 'light';
+            if (currentTheme === 'dark') {
+                document.documentElement.setAttribute('data-theme', 'dark');
+                toggleButton.textContent = '☀️ Light Mode';
+            }
+            toggleButton.addEventListener('click', () => {
+                let theme = document.documentElement.getAttribute('data-theme');
+                if (theme === 'dark') {
+                    document.documentElement.removeAttribute('data-theme');
+                    localStorage.setItem('theme', 'light');
+                    toggleButton.textContent = '🌙 Dark Mode';
+                } else {
+                    document.documentElement.setAttribute('data-theme', 'dark');
+                    localStorage.setItem('theme', 'dark');
+                    toggleButton.textContent = '☀️ Light Mode';
+                }
+            });
+        }
+    </script>
+</body>
+</html>
